@@ -85,26 +85,105 @@ export function showScreen(name) {
   }
 }
 
+export function buildSampleDatabasePayload() {
+  return {
+    schema_version: '1.1.0',
+    title: 'Sample Quiz DB (Demo)',
+    generated_at: new Date().toISOString().slice(0, 10),
+    categories: [
+      {
+        id: 'DEMO-General',
+        name_zh: '範例分類：基本規則',
+        name_en: 'Demo: General Rules',
+        count: 2,
+      },
+    ],
+    questions: [
+      {
+        id: 'Q0001',
+        tier: 'core',
+        source: 'custom',
+        source_num: 1,
+        category: 'DEMO-General',
+        type: 'single',
+        question: '在進行日常安全檢查前，工作人員必須首先確認哪一項？',
+        statements: [],
+        options: {
+          A: '已取得有效工作許可及確認環境安全',
+          B: '無需通知控制中心即可開始',
+          C: '只須口頭通知同事即可',
+          D: '待作業完成後再補辦檢查記錄',
+        },
+        answer: 'A',
+        explanation: '進行任何安全檢查或作業前，必須先確認**環境安全**並取得有效授權。',
+        refs: ['DEMO 1.1'],
+      },
+      {
+        id: 'Q0002',
+        tier: 'extended',
+        source: 'custom',
+        source_num: 2,
+        category: 'DEMO-General',
+        type: 'combination',
+        question: '關於緊急情況下的標準應對步驟，下列哪些陳述正確？',
+        statements: [
+          { key: 'i', text: '保持冷靜並即時向上級／控制中心報告位置及狀況' },
+          { key: 'ii', text: '優先確保自身及現場人員安全' },
+          { key: 'iii', text: '未經確認前可自行切斷所有設備電源' },
+          { key: 'iv', text: '按規定記錄事件時間及處理經過' },
+        ],
+        options: {
+          A: 'Only (i) and (ii)',
+          B: 'Only (i), (ii) and (iii)',
+          C: 'Only (i), (ii) and (iv)',
+          D: 'Only (ii), (iii) and (iv)',
+        },
+        answer: 'C',
+        explanation: '應對緊急情況時須即時報告、確保人員安全及做好記錄；切斷電源須按**授權程序**執行，不可擅自操作。',
+        refs: ['DEMO 2.3'],
+      },
+    ],
+  };
+}
+
 export function renderOnboardingScreen(onImported) {
   const el = document.getElementById('screen-onboarding');
   if (!el) return;
+
+  const sampleJsonText = JSON.stringify(buildSampleDatabasePayload(), null, 2);
+
   el.innerHTML = `
     <div class="onboarding-card">
-      <div style="font-size:2.4rem;">🚇</div>
       <h1 class="onboarding-title">本地題庫模式（資料僅存於本機）</h1>
       <p style="margin:0;color:var(--text-muted);font-size:0.92rem;">
-        本程式不含任何雲端題庫，請從手機匯入您的 <code>mtr_quiz_db_v1.1.json</code> 題庫檔即可開始溫習。
+        本程式不含任何雲端題庫，請從手機匯入題庫檔即可開始溫習。
       </p>
       <div class="onboarding-privacy">
         🔒 <strong>私隱與離線保證</strong>：您匯入的題庫 JSON 與所有溫書紀錄只會儲存在本機瀏覽器空間（<code>localStorage</code> / <code>IndexedDB</code>），<strong>絕不會上傳至任何伺服器</strong>，匯入後亦可完全離線使用。
       </div>
       <div id="onboarding-error" class="error-banner hidden" style="text-align:left;"></div>
-      <div>
+      <div class="onboarding-actions">
         <label class="btn-primary" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:1rem;padding:12px 22px;">
           📂 從手機匯入題庫 JSON
           <input type="file" id="onboarding-file-input" accept=".json,application/json" style="display:none;" />
         </label>
+        <button type="button" id="onboarding-download-sample" class="btn-secondary">
+          ⬇️ 下載範例 JSON（sample_quiz_db.json）
+        </button>
       </div>
+
+      <details class="format-guide-details">
+        <summary>📋 查看 JSON 格式說明</summary>
+        <ul class="format-guide-list">
+          <li>支援兩種格式：完整結構 <code>{ "categories": [...], "questions": [...] }</code> 或純題目陣列 <code>[ { ... } ]</code>。</li>
+          <li>必填欄位：<code>id</code>、<code>question</code>、<code>options</code>（含 <code>A</code>、<code>B</code>、<code>C</code>、<code>D</code>）、<code>answer</code>（<code>"A"</code>–<code>"D"</code>）、<code>explanation</code>。</li>
+          <li>選填欄位：<code>tier</code>（<code>"core"</code> / <code>"extended"</code>）、<code>category</code>、<code>statements</code>（組合題 <code>i–iv</code> 陣列）、<code>refs</code>（條文標籤陣列）。</li>
+        </ul>
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="button" id="onboarding-copy-sample" class="btn-secondary" style="padding:4px 10px;font-size:0.78rem;">📋 複製範例</button>
+        </div>
+        <pre class="format-guide-pre"><code>${escapeHtml(sampleJsonText)}</code></pre>
+      </details>
     </div>
   `;
 
@@ -121,6 +200,28 @@ export function renderOnboardingScreen(onImported) {
     } catch (err) {
       errEl.textContent = `匯入失敗：${err.message}`;
       errEl.classList.remove('hidden');
+    }
+  });
+
+  el.querySelector('#onboarding-download-sample')?.addEventListener('click', () => {
+    const blob = new Blob([sampleJsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sample_quiz_db.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('已下載範例 sample_quiz_db.json');
+  });
+
+  el.querySelector('#onboarding-copy-sample')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(sampleJsonText);
+      showToast('已複製範例 JSON');
+    } catch {
+      showToast('無法自動複製，請手動選取複製');
     }
   });
 }

@@ -933,3 +933,53 @@ button {
   line-height: 1.55;
   text-align: left;
 }
+
+.onboarding-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.format-guide-details {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  background: rgba(7, 18, 43, 0.65);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+}
+
+.format-guide-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--cyan);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.format-guide-list {
+  margin: 10px 0 8px;
+  padding-left: 18px;
+  color: #cbd5e1;
+  line-height: 1.55;
+}
+
+.format-guide-pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  background: #040b1c;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 8px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #e2e8f0;
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre;
+}
