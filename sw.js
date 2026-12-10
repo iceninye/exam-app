@@ -1,6 +1,6 @@
 // sw.js — Network-first service worker with cache fallback for offline study
 
-const CACHE_NAME = 'mtr-millionaire-v4';
+const CACHE_NAME = 'mtr-millionaire-v5';
 const ASSETS = [
   './',
   './index.html',

@@ -1,7 +1,7 @@
 {
-  "name": "MTR 規章百萬富翁溫書系統",
-  "short_name": "MTR Quiz",
-  "description": "MTR RSR / SOP / TMO 百萬富翁溫書題庫 WebApp",
+  "name": "RSR / SOP / TMO 溫書題庫系統",
+  "short_name": "溫書題庫系統",
+  "description": "RSR / SOP / TMO 溫書題庫系統 WebApp",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

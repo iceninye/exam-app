@@ -488,10 +488,11 @@ button {
 }
 
 .home-title {
-  margin: 0 0 4px;
-  font-size: 1.45rem;
+  margin: 0;
+  font-size: clamp(1.15rem, 4.4vw, 1.45rem);
+  line-height: 1.35;
   color: var(--gold-bright);
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
 }
 
 .home-subtitle {
