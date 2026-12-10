@@ -447,11 +447,29 @@ export function renderQuizStage(session, handlers) {
   });
 }
 
-export function openSettingsModal(onChanged) {
+export function getOfflineStatusInfo(swReg = null) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { text: '✈️ 離線運作中', ready: true };
+  }
+  const hasSw =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.serviceWorker?.controller || swReg?.active);
+  if (hasSw) {
+    return { text: '✅ 離線模式已就緒', ready: true };
+  }
+  return { text: '⏳ 離線快取準備中', ready: false };
+}
+
+export function openSettingsModal(onChanged, swReg = null) {
   const s = getSettings();
+  const offlineInfo = getOfflineStatusInfo(swReg);
   openModal({
     title: '⚙️ 設定與進度備份',
     bodyHtml: `
+      <div class="toggle-row">
+        <span id="settings-offline-status" style="font-size:0.86rem;font-weight:600;color:var(--cyan);">${escapeHtml(offlineInfo.text)}</span>
+        <button type="button" id="btn-check-sw-update" class="btn-secondary" style="padding:5px 10px;font-size:0.82rem;">🔄 檢查程式更新</button>
+      </div>
       <div class="toggle-row">
         <label for="set-smart-shuffle">選項智能隨機排列（保留「以上皆是」在 D；含字母參照不洗牌）</label>
         <input id="set-smart-shuffle" type="checkbox" ${s.smartShuffle ? 'checked' : ''} />
@@ -482,6 +500,36 @@ export function openSettingsModal(onChanged) {
     `,
     footerHtml: `<button type="button" class="btn-primary" id="btn-settings-done">完成</button>`,
     onMount(root) {
+      root.querySelector('#btn-check-sw-update')?.addEventListener('click', async () => {
+        if (!navigator.onLine) {
+          showToast('目前處於離線狀態，無法檢查更新');
+          return;
+        }
+        if (!swReg) {
+          showToast('此環境未啟用離線 Service Worker');
+          return;
+        }
+        try {
+          await swReg.update();
+          const installing = swReg.installing || swReg.waiting;
+          if (installing) {
+            showToast('發現新版本，正在更新...');
+            if (swReg.waiting) {
+              window.location.reload();
+            } else {
+              installing.addEventListener('statechange', () => {
+                if (installing.state === 'activated') {
+                  window.location.reload();
+                }
+              });
+            }
+          } else {
+            showToast('目前已是最新版本');
+          }
+        } catch {
+          showToast('檢查更新失敗，請稍後再試');
+        }
+      });
       root.querySelector('#set-smart-shuffle')?.addEventListener('change', (e) => {
         updateSettings({ smartShuffle: e.target.checked });
         onChanged?.();

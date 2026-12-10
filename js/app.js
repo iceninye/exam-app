@@ -12,6 +12,7 @@ import {
   openCategorySelectModal,
   openMockConfigModal,
   renderResultsScreen,
+  getOfflineStatusInfo,
   isModalOpen,
   showToast,
 } from './ui.js';
@@ -21,6 +22,15 @@ import { playCorrectSound, playWrongSound } from './sound.js';
 let currentSession = null;
 let currentScreen = 'home';
 let timerInterval = null;
+let swRegistration = null;
+
+function updateOfflineBadge() {
+  const info = getOfflineStatusInfo(swRegistration);
+  const badge = document.getElementById('offline-status-badge');
+  if (badge) badge.textContent = info.text;
+  const settingsEl = document.getElementById('settings-offline-status');
+  if (settingsEl) settingsEl.textContent = info.text;
+}
 
 function stopTimer() {
   if (timerInterval) {
@@ -202,10 +212,13 @@ function setupGlobalEvents() {
       if (currentScreen === 'quiz' && currentSession) {
         renderActiveQuiz();
       }
-    });
+    }, swRegistration);
   };
   document.getElementById('btn-open-settings')?.addEventListener('click', openSettings);
   document.getElementById('btn-quiz-settings')?.addEventListener('click', openSettings);
+
+  window.addEventListener('online', updateOfflineBadge);
+  window.addEventListener('offline', updateOfflineBadge);
 
   // Refinement #3: Ignore global shortcuts when modal is open or focus is inside INPUT/TEXTAREA/SELECT
   document.addEventListener('keydown', (e) => {
@@ -247,12 +260,20 @@ function setupGlobalEvents() {
 
 async function init() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        swRegistration = reg;
+        updateOfflineBadge();
+      })
+      .catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', updateOfflineBadge);
   }
   try {
     await bootDatabase();
     setupGlobalEvents();
     goHome();
+    updateOfflineBadge();
     window.__MTR_DEBUG__ = {
       getSession: () => currentSession,
       startSession,

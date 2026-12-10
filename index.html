@@ -4,7 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#07122B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>RSR / SOP / TMO 溫書題庫系統</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./css/style.css" />
 </head>
@@ -22,6 +26,7 @@
         <button id="btn-open-db-manager" class="btn-secondary" type="button">🗄️ 題庫管理</button>
         <button id="btn-open-settings" class="btn-secondary" type="button">⚙️ 設定與備份</button>
       </div>
+      <div id="offline-status-badge" class="offline-status-badge">⏳ 離線快取檢查中...</div>
     </section>
 
     <section id="screen-quiz" class="screen hidden">
