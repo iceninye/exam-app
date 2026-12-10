@@ -87,8 +87,15 @@ export function showScreen(name) {
 
 export function buildSampleDatabasePayload() {
   return {
+    _README: [
+      '*** 題庫 JSON 格式說明（匯入時系統會自動忽略 _README 等 _ 開頭說明欄） ***',
+      '1. 支援格式：完整物件 { "categories": [...], "questions": [...] } 或純題目陣列 [ {...} ]',
+      '2. 必填欄位：id（題號）、question（題目）、options（含 A/B/C/D）、answer（"A"–"D"）、explanation（註解）',
+      '3. 選填欄位：tier（"core" 核心 / "extended" 擴充）、source、source_num、category（分類 ID）、type（"single" / \"combination"）、statements（組合題 i–iv 陣列）、refs（條文標籤陣列）',
+      '4. 排版提示：explanation 支援 **粗體** 標記；組合題請於 statements 填入 i–iv 項目',
+    ],
     schema_version: '1.1.0',
-    title: 'Sample Quiz DB (Demo)',
+    title: '範例題庫（可修改或直接匯入測試）',
     generated_at: new Date().toISOString().slice(0, 10),
     categories: [
       {
@@ -168,22 +175,9 @@ export function renderOnboardingScreen(onImported) {
           <input type="file" id="onboarding-file-input" accept=".json,application/json" style="display:none;" />
         </label>
         <button type="button" id="onboarding-download-sample" class="btn-secondary">
-          ⬇️ 下載範例 JSON（sample_quiz_db.json）
+          ⬇️ 下載範例 JSON
         </button>
       </div>
-
-      <details class="format-guide-details">
-        <summary>📋 查看 JSON 格式說明</summary>
-        <ul class="format-guide-list">
-          <li>支援兩種格式：完整結構 <code>{ "categories": [...], "questions": [...] }</code> 或純題目陣列 <code>[ { ... } ]</code>。</li>
-          <li>必填欄位：<code>id</code>、<code>question</code>、<code>options</code>（含 <code>A</code>、<code>B</code>、<code>C</code>、<code>D</code>）、<code>answer</code>（<code>"A"</code>–<code>"D"</code>）、<code>explanation</code>。</li>
-          <li>選填欄位：<code>tier</code>（<code>"core"</code> / <code>"extended"</code>）、<code>category</code>、<code>statements</code>（組合題 <code>i–iv</code> 陣列）、<code>refs</code>（條文標籤陣列）。</li>
-        </ul>
-        <div style="display:flex;justify-content:flex-end;">
-          <button type="button" id="onboarding-copy-sample" class="btn-secondary" style="padding:4px 10px;font-size:0.78rem;">📋 複製範例</button>
-        </div>
-        <pre class="format-guide-pre"><code>${escapeHtml(sampleJsonText)}</code></pre>
-      </details>
     </div>
   `;
 
@@ -214,15 +208,6 @@ export function renderOnboardingScreen(onImported) {
     a.remove();
     URL.revokeObjectURL(url);
     showToast('已下載範例 sample_quiz_db.json');
-  });
-
-  el.querySelector('#onboarding-copy-sample')?.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(sampleJsonText);
-      showToast('已複製範例 JSON');
-    } catch {
-      showToast('無法自動複製，請手動選取複製');
-    }
   });
 }
 
