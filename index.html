@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#07122B" />
+  <title>MTR 規章百萬富翁溫書系統</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <section id="screen-onboarding" class="screen hidden"></section>
+
+    <section id="screen-home" class="screen">
+      <div class="home-hero">
+        <h1 class="home-title">MTR 規章百萬富翁</h1>
+        <p class="home-subtitle">RSR / SOP / TMO 溫書題庫系統</p>
+        <div id="home-stats-bar" class="home-stats-bar">載入題庫中...</div>
+      </div>
+      <div id="home-modes" class="mode-grid"></div>
+      <div class="home-footer-actions">
+        <button id="btn-open-db-manager" class="btn-secondary" type="button">🗄️ 題庫管理</button>
+        <button id="btn-open-settings" class="btn-secondary" type="button">⚙️ 設定與備份</button>
+      </div>
+    </section>
+
+    <section id="screen-quiz" class="screen hidden">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-quiz-home" class="icon-btn" type="button" title="返回目錄">◀ 目錄</button>
+        </div>
+        <div class="topbar-center">
+          <span id="quiz-mode-label" class="mode-pill">模式</span>
+          <span id="quiz-progress" class="progress-text">0 / 0</span>
+          <span id="quiz-timer" class="timer-pill hidden">00:00</span>
+        </div>
+        <div class="topbar-right">
+          <span id="quiz-streak" class="streak-badge" title="連對紀錄">🔥 0</span>
+          <button id="btn-quiz-bookmark" class="icon-btn" type="button" title="收藏題目 (S)">⭐</button>
+          <button id="btn-quiz-edit" class="icon-btn" type="button" title="快速編輯此題 (E)">✏️</button>
+          <button id="btn-quiz-settings" class="icon-btn" type="button" title="設定">⚙️</button>
+        </div>
+      </header>
+
+      <main class="quiz-stage">
+        <article class="question-box" id="question-box">
+          <div id="question-meta" class="question-meta"></div>
+          <p id="question-stem" class="question-stem"></p>
+          <ul id="statements-list" class="statements-list hidden"></ul>
+        </article>
+
+        <div id="options-grid" class="options-grid"></div>
+
+        <section id="explanation-box" class="explanation-box">
+          <div class="explanation-placeholder">請選擇 A、B、C 或 D 作答</div>
+        </section>
+      </main>
+    </section>
+
+    <section id="screen-results" class="screen hidden"></section>
+  </div>
+
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+  <div id="toast-root" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
