@@ -68,6 +68,14 @@ function startTimer(seconds) {
   }, 1000);
 }
 
+function openManager() {
+  openDbManagerModal(() => {
+    if (!getDb() || currentScreen === 'home') {
+      goHome();
+    }
+  });
+}
+
 function goHome() {
   stopTimer();
   currentSession = null;
@@ -79,7 +87,11 @@ function goHome() {
   }
   currentScreen = 'home';
   showScreen('home');
-  renderHome({ onSelectMode: handleSelectMode });
+  renderHome({
+    onSelectMode: handleSelectMode,
+    onDeckChanged: goHome,
+    onOpenManager: openManager,
+  });
 }
 
 function finishSession() {
@@ -199,13 +211,7 @@ function setupGlobalEvents() {
 
   document.getElementById('btn-quiz-edit')?.addEventListener('click', openQuickEdit);
 
-  document.getElementById('btn-open-db-manager')?.addEventListener('click', () => {
-    openDbManagerModal(() => {
-      if (!getDb() || currentScreen === 'home') {
-        goHome();
-      }
-    });
-  });
+  document.getElementById('btn-open-db-manager')?.addEventListener('click', openManager);
 
   const openSettings = () => {
     openSettingsModal(() => {
@@ -274,9 +280,10 @@ async function init() {
     setupGlobalEvents();
     goHome();
     updateOfflineBadge();
-    window.__MTR_DEBUG__ = {
+    window.__QUIZ_DEBUG__ = {
       getSession: () => currentSession,
       startSession,
+      goHome,
     };
   } catch (err) {
     console.error(err);

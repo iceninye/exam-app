@@ -13,7 +13,14 @@ import {
   deleteQuestion,
   importDatabase,
   exportDatabase,
-  clearLocalDatabase,
+  listDecks,
+  getActiveDeck,
+  getActiveDeckId,
+  switchDeck,
+  renameDeck,
+  deleteDeck,
+  clearAllDecks,
+  exportDeckById,
 } from './db.js';
 import { escapeHtml, openModal, closeModal, showToast } from './ui.js';
 
@@ -77,7 +84,7 @@ export function openQuestionEditorModal({ questionId = null, onSaved }) {
           ${catOptionsHtml}
           <option value="__new__">+ 新增自訂分類...</option>
         </select>
-        <input id="qe-category-new" class="form-input hidden" placeholder="輸入新分類 ID (例如 RSR-K-Custom)" />
+        <input id="qe-category-new" class="form-input hidden" placeholder="輸入新分類 ID (例如 CH01-Basics)" />
       </div>
       <div class="form-row">
         <label class="form-label" for="qe-source">來源 (Source)</label>
@@ -131,8 +138,8 @@ export function openQuestionEditorModal({ questionId = null, onSaved }) {
         </select>
       </div>
       <div class="form-row">
-        <label class="form-label" for="qe-refs">規章出處 Refs（以逗號分隔）</label>
-        <input id="qe-refs" class="form-input" placeholder="例如：RSR C9.2.1, SOP 3.1" value="${escapeHtml(
+        <label class="form-label" for="qe-refs">參考出處 Refs（以逗號分隔）</label>
+        <input id="qe-refs" class="form-input" placeholder="例如：Ch.1 §2.3, p.45" value="${escapeHtml(
           isEdit ? (canonical.refs || []).join(', ') : ''
         )}" />
       </div>
@@ -275,6 +282,15 @@ export function openDbManagerModal(onDbChanged) {
     uploaded: '本地匯入',
   };
 
+  const resetFilters = () => {
+    searchQuery = '';
+    filterCategory = 'ALL';
+    filterTier = 'ALL';
+    filterSource = 'ALL';
+    filterRefs = 'ALL';
+    page = 1;
+  };
+
   const renderManager = () => {
     const db = getDb();
     if (!db) {
@@ -282,34 +298,72 @@ export function openDbManagerModal(onDbChanged) {
       onDbChanged?.();
       return;
     }
-    const meta = getMeta();
+    const meta = getMeta() || getActiveDeck();
+    const activeDeckId = getActiveDeckId();
+    const decks = listDecks();
     const categories = getCategories();
 
+    const deckListHtml = decks
+      .map((d) => {
+        const isActive = d.id === activeDeckId;
+        return `
+          <div class="deck-row ${isActive ? 'deck-row--active' : ''}">
+            <div class="deck-row-info">
+              <div class="deck-row-name">
+                <span>${escapeHtml(d.name)}</span>
+                ${isActive ? '<span class="meta-badge meta-badge--core">使用中</span>' : ''}
+              </div>
+              <div class="deck-row-sub">
+                檔案：${escapeHtml(d.filename)} · ${d.totalQuestions} 題 · ${d.categoryCount} 分類
+              </div>
+            </div>
+            <div class="deck-row-actions">
+              ${
+                isActive
+                  ? ''
+                  : `<button type="button" class="btn-primary deck-act-switch" data-deck-id="${escapeHtml(d.id)}" style="padding:5px 10px;font-size:0.82rem;">切換</button>`
+              }
+              <button type="button" class="btn-secondary deck-act-rename" data-deck-id="${escapeHtml(d.id)}" style="padding:5px 10px;font-size:0.82rem;">✏️ 改名</button>
+              <button type="button" class="btn-secondary deck-act-export" data-deck-id="${escapeHtml(d.id)}" style="padding:5px 10px;font-size:0.82rem;">⬇️ 匯出</button>
+              <button type="button" class="btn-danger deck-act-delete" data-deck-id="${escapeHtml(d.id)}" style="padding:5px 10px;font-size:0.82rem;">🗑️</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
     const bodyHtml = `
+      <div>
+        <div style="font-weight:700;color:var(--gold-bright);margin-bottom:6px;font-size:0.94rem;">📚 已匯入題庫清單（共 ${decks.length} 個題庫）</div>
+        <div class="deck-list">${deckListHtml}</div>
+      </div>
+
       <div class="db-status-card">
+        <div class="db-status-item">使用中：<strong>${escapeHtml(meta?.name || db.title)}</strong></div>
         <div class="db-status-item">狀態：<strong>${escapeHtml(originLabelMap[meta?.origin] || meta?.origin || '本地')}</strong></div>
         <div class="db-status-item">總題數：<strong>${db.stats.total_questions}</strong>（核心 ${db.stats.core_questions} / 延伸 ${db.stats.extended_questions}）</div>
-        <div class="db-status-item">條文引用：<strong>有 ${db.stats.with_refs ?? 0}</strong> / <strong>無 ${db.stats.without_refs ?? 0}</strong></div>
-        <div class="db-status-item">儲存空間：<strong>${getEstimatedSizeKB()} KB / ${escapeHtml(meta?.storageBackend || 'localStorage')}</strong></div>
+        <div class="db-status-item">參考出處：<strong>有 ${db.stats.with_refs ?? 0}</strong> / <strong>無 ${db.stats.without_refs ?? 0}</strong></div>
+        <div class="db-status-item">儲存空間：<strong>${getEstimatedSizeKB()} KB / ${escapeHtml(meta?.storageBackend || 'indexedDB')}</strong></div>
       </div>
 
       <div class="db-toolbar">
         <button type="button" id="db-btn-add" class="btn-primary">➕ 新增題目</button>
-        <button type="button" id="db-btn-export" class="btn-secondary">⬇️ 匯出目前題庫 JSON（儲存至手機檔案）</button>
-        <button type="button" id="db-btn-clear" class="btn-danger">🗑️ 清空本地題庫</button>
+        <button type="button" id="db-btn-export" class="btn-secondary">⬇️ 匯出目前題庫 JSON</button>
+        <button type="button" id="db-btn-clear" class="btn-danger">🗑️ 清空全部題庫</button>
       </div>
 
       <div id="db-dropzone" class="dropzone">
         <div style="margin-bottom:8px;font-weight:600;color:var(--gold-bright);">📤 上傳 JSON 題庫（支援拖放或選擇檔案）</div>
         <div style="display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:0.85rem;">
-          <label><input type="radio" name="db-import-mode" value="replace" checked /> 覆蓋現有題庫 (Replace All)</label>
-          <label><input type="radio" name="db-import-mode" value="merge" /> 按 ID 合併更新 (Merge / Upsert)</label>
+          <label><input type="radio" name="db-import-mode" value="add" checked /> ➕ 匯入為新題庫</label>
+          <label><input type="radio" name="db-import-mode" value="replace" /> 🔄 覆蓋目前題庫</label>
+          <label><input type="radio" name="db-import-mode" value="merge" /> 🧩 合併至目前題庫 (按 ID)</label>
         </div>
-        <input type="file" id="db-file-input" accept=".json,application/json" style="font-size:0.85rem;" />
+        <input type="file" id="db-file-input" accept=".json,application/json" style="font-size:0.85rem;max-width:100%;" />
         <div id="db-upload-error" class="error-banner hidden" style="margin-top:8px;text-align:left;"></div>
       </div>
 
-      <div class="db-filter-grid" style="grid-template-columns: 2fr 1fr 1fr 1fr 1fr;">
+      <div class="db-filter-grid">
         <input id="db-search" class="form-input" placeholder="搜尋 ID、題目、選項、註解、Ref..." value="${escapeHtml(searchQuery)}" />
         <select id="db-filter-cat" class="form-select">
           <option value="ALL">全部分類</option>
@@ -327,9 +381,9 @@ export function openDbManagerModal(onDbChanged) {
             .join('')}
         </select>
         <select id="db-filter-refs" class="form-select">
-          <option value="ALL" ${filterRefs === 'ALL' ? 'selected' : ''}>全部條文狀態</option>
-          <option value="with_refs" ${filterRefs === 'with_refs' ? 'selected' : ''}>有條文引用 (With Refs)</option>
-          <option value="without_refs" ${filterRefs === 'without_refs' ? 'selected' : ''}>未標示條文 (No Refs)</option>
+          <option value="ALL" ${filterRefs === 'ALL' ? 'selected' : ''}>全部出處狀態</option>
+          <option value="with_refs" ${filterRefs === 'with_refs' ? 'selected' : ''}>有參考出處 (With Refs)</option>
+          <option value="without_refs" ${filterRefs === 'without_refs' ? 'selected' : ''}>未標示出處 (No Refs)</option>
         </select>
       </div>
 
@@ -342,6 +396,125 @@ export function openDbManagerModal(onDbChanged) {
       bodyHtml,
       onMount(root) {
         root.querySelector('.modal-panel')?.classList.add('modal-panel--wide');
+
+        // Deck List Actions
+        root.querySelectorAll('.deck-act-switch').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              const res = await switchDeck(btn.dataset.deckId);
+              resetFilters();
+              showToast(`已切換至「${res.deck.name}」`);
+              onDbChanged?.();
+              renderManager();
+            } catch (err) {
+              showToast(`切換失敗：${err.message}`);
+            }
+          });
+        });
+
+        root.querySelectorAll('.deck-act-rename').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.dataset.deckId;
+            const targetDeck = listDecks().find((d) => d.id === targetId);
+            if (!targetDeck) return;
+            openModal({
+              title: '✏️ 重新命名題庫',
+              bodyHtml: `
+                <div class="form-row">
+                  <label class="form-label" for="rename-deck-input">題庫顯示名稱</label>
+                  <input id="rename-deck-input" class="form-input" value="${escapeHtml(targetDeck.name)}" />
+                </div>
+                <div id="rename-deck-error" class="error-banner hidden"></div>
+              `,
+              footerHtml: `
+                <button type="button" class="btn-secondary" id="rename-cancel">取消</button>
+                <button type="button" class="btn-primary" id="rename-save">💾 儲存名稱</button>
+              `,
+              onMount(rRoot) {
+                const inp = rRoot.querySelector('#rename-deck-input');
+                inp?.focus();
+                inp?.select();
+                rRoot.querySelector('#rename-cancel')?.addEventListener('click', renderManager);
+                rRoot.querySelector('#rename-save')?.addEventListener('click', async () => {
+                  const errEl = rRoot.querySelector('#rename-deck-error');
+                  try {
+                    const updated = await renameDeck(targetId, inp.value);
+                    showToast(`已重新命名為「${updated.name}」`);
+                    onDbChanged?.();
+                    renderManager();
+                  } catch (err) {
+                    errEl.textContent = err.message;
+                    errEl.classList.remove('hidden');
+                  }
+                });
+              },
+            });
+          });
+        });
+
+        root.querySelectorAll('.deck-act-export').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              const { filename, content } = await exportDeckById(btn.dataset.deckId);
+              downloadJson(filename, content);
+              showToast(`已匯出 ${filename}`);
+            } catch (err) {
+              showToast(`匯出失敗：${err.message}`);
+            }
+          });
+        });
+
+        root.querySelectorAll('.deck-act-delete').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.dataset.deckId;
+            const targetDeck = listDecks().find((d) => d.id === targetId);
+            if (!targetDeck) return;
+            let clearProgress = false;
+            openModal({
+              title: '⚠️ 確認刪除題庫 (1/2)',
+              bodyHtml: `
+                <p>確定要刪除題庫 <strong>${escapeHtml(targetDeck.name)}</strong>（${targetDeck.totalQuestions} 題）嗎？</p>
+                <div class="toggle-row">
+                  <label for="del-deck-clear-prog">同時清除此題庫的學習進度與錯題本</label>
+                  <input id="del-deck-clear-prog" type="checkbox" />
+                </div>
+              `,
+              footerHtml: `
+                <button type="button" class="btn-secondary" id="ddel-cancel-1">取消</button>
+                <button type="button" class="btn-danger" id="ddel-next-1">繼續</button>
+              `,
+              onMount(d1) {
+                d1.querySelector('#ddel-cancel-1')?.addEventListener('click', renderManager);
+                d1.querySelector('#ddel-next-1')?.addEventListener('click', () => {
+                  clearProgress = Boolean(d1.querySelector('#del-deck-clear-prog')?.checked);
+                  openModal({
+                    title: '⚠️ 最終確認刪除 (2/2)',
+                    bodyHtml: `<p>確定立即從本機移除 <strong>${escapeHtml(targetDeck.name)}</strong> 嗎？</p>`,
+                    footerHtml: `
+                      <button type="button" class="btn-secondary" id="ddel-cancel-2">取消</button>
+                      <button type="button" class="btn-danger" id="ddel-confirm-2">確認刪除</button>
+                    `,
+                    onMount(d2) {
+                      d2.querySelector('#ddel-cancel-2')?.addEventListener('click', renderManager);
+                      d2.querySelector('#ddel-confirm-2')?.addEventListener('click', async () => {
+                        await deleteDeck(targetId, { clearProgress });
+                        showToast(`已刪除題庫「${targetDeck.name}」`);
+                        if (!getDb()) {
+                          closeModal();
+                          onDbChanged?.();
+                        } else {
+                          resetFilters();
+                          onDbChanged?.();
+                          renderManager();
+                        }
+                      });
+                    },
+                  });
+                });
+              },
+            });
+          });
+        });
 
         const refreshList = () => {
           const all = getAllQuestions();
@@ -418,7 +591,7 @@ export function openDbManagerModal(onDbChanged) {
                 const qid = btn.dataset.id;
                 openModal({
                   title: '🗑️ 確認刪除題目',
-                  bodyHtml: `<p>確定要從本地題庫永久刪除 <strong>${escapeHtml(qid)}</strong> 嗎？此操作不會影響學習進度。</p>`,
+                  bodyHtml: `<p>確定要從目前題庫永久刪除 <strong>${escapeHtml(qid)}</strong> 嗎？此操作不會影響學習進度。</p>`,
                   footerHtml: `
                     <button type="button" class="btn-secondary" id="del-cancel">取消</button>
                     <button type="button" class="btn-danger" id="del-confirm">確認刪除</button>
@@ -492,7 +665,7 @@ export function openDbManagerModal(onDbChanged) {
           refreshList();
         });
 
-        // Add, Export, Clear Local DB
+        // Add, Export, Clear All Decks
         root.querySelector('#db-btn-add')?.addEventListener('click', () => {
           openQuestionEditorModal({
             questionId: null,
@@ -511,8 +684,8 @@ export function openDbManagerModal(onDbChanged) {
 
         root.querySelector('#db-btn-clear')?.addEventListener('click', () => {
           openModal({
-            title: '⚠️ 確認清空本地題庫 (1/2)',
-            bodyHtml: `<p>這會清空儲存於本機的題庫資料，並返回「從手機匯入題庫」畫面。<br><strong>您的學習進度、錯題本與收藏將完整保留。</strong></p>`,
+            title: '⚠️ 確認清空全部題庫 (1/2)',
+            bodyHtml: `<p>這會清空本機儲存的全部題庫清單，並返回「從手機匯入題庫」畫面。<br><strong>您的學習進度、錯題本與收藏將完整保留。</strong></p>`,
             footerHtml: `
               <button type="button" class="btn-secondary" id="clr-cancel-1">取消</button>
               <button type="button" class="btn-danger" id="clr-next-1">繼續</button>
@@ -522,7 +695,7 @@ export function openDbManagerModal(onDbChanged) {
               r1.querySelector('#clr-next-1')?.addEventListener('click', () => {
                 openModal({
                   title: '⚠️ 最終確認清空 (2/2)',
-                  bodyHtml: `<p>確定立即清空本地題庫嗎？清空後需重新從手機匯入 JSON 題庫檔。</p>`,
+                  bodyHtml: `<p>確定立即清空全部本地題庫嗎？清空後需重新從手機匯入 JSON 題庫檔。</p>`,
                   footerHtml: `
                     <button type="button" class="btn-secondary" id="clr-cancel-2">取消</button>
                     <button type="button" class="btn-danger" id="clr-confirm-2">確認清空</button>
@@ -530,9 +703,9 @@ export function openDbManagerModal(onDbChanged) {
                   onMount(r2) {
                     r2.querySelector('#clr-cancel-2')?.addEventListener('click', renderManager);
                     r2.querySelector('#clr-confirm-2')?.addEventListener('click', async () => {
-                      await clearLocalDatabase();
+                      await clearAllDecks();
                       closeModal();
-                      showToast('已清空本地題庫');
+                      showToast('已清空全部本地題庫');
                       onDbChanged?.();
                     });
                   },
@@ -549,9 +722,17 @@ export function openDbManagerModal(onDbChanged) {
           try {
             const text = await file.text();
             const parsed = JSON.parse(text);
-            const mode = root.querySelector('input[name="db-import-mode"]:checked')?.value || 'replace';
+            const mode = root.querySelector('input[name="db-import-mode"]:checked')?.value || 'add';
             const res = await importDatabase(parsed, mode, file.name);
-            showToast(`匯入成功！新增 ${res.added} 題、更新 ${res.updated} 題（共 ${res.total} 題）`);
+            if (mode === 'add') {
+              resetFilters();
+              showToast(`已匯入新題庫「${res.deck.name}」（共 ${res.total} 題）`);
+            } else if (mode === 'replace') {
+              resetFilters();
+              showToast(`已覆蓋目前題庫（共 ${res.total} 題）`);
+            } else {
+              showToast(`合併成功！新增 ${res.added} 題、更新 ${res.updated} 題（共 ${res.total} 題）`);
+            }
             onDbChanged?.();
             renderManager();
           } catch (err) {

@@ -1,7 +1,7 @@
 {
-  "name": "RSR / SOP / TMO 溫書題庫系統",
-  "short_name": "溫書題庫系統",
-  "description": "RSR / SOP / TMO 溫書題庫系統 WebApp",
+  "name": "溫書題庫系統",
+  "short_name": "溫書題庫",
+  "description": "離線多題庫溫書系統 WebApp",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

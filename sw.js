@@ -1,6 +1,6 @@
 // sw.js — Offline-First Cache-First + Stale-While-Revalidate Service Worker
 
-const CACHE_NAME = 'mtr-millionaire-v6';
+const CACHE_NAME = 'quiz-hub-v7';
 const ASSETS = [
   './',
   './index.html',

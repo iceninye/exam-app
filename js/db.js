@@ -1,37 +1,50 @@
-// js/db.js — Zero-cloud local database persistence (localStorage / IndexedDB), validation, CRUD, import/export
+// js/db.js — Multi-deck local database persistence (IndexedDB + localStorage), migration, validation, CRUD, import/export
 
-const DB_KEY = 'mtr_quiz_db_v1';
-const META_KEY = 'mtr_quiz_db_meta_v1';
-const IDB_NAME = 'mtr_quiz_idb';
-const IDB_STORE = 'kv';
+import {
+  setActiveDeckId,
+  migrateLegacyProgressToDeck,
+  deleteDeckProgress,
+  clearAllDeckProgress,
+} from './store.js';
 
+const INDEX_KEY = 'quiz_hub_decks_index_v2';
+const IDB_NAME = 'quiz_hub_idb';
+const IDB_STORE = 'decks';
+const LS_DECK_PREFIX = 'quiz_hub_deck_v2_';
+
+// Legacy migration keys ONLY (used exclusively to migrate Phase 1–7 data losslessly)
+const LEGACY_DB_KEY = 'mtr_quiz_db_v1';
+const LEGACY_META_KEY = 'mtr_quiz_db_meta_v1';
+const LEGACY_IDB_NAME = 'mtr_quiz_idb';
+const LEGACY_IDB_STORE = 'kv';
+
+let decksIndex = { activeDeckId: null, decks: [] };
 let activeDb = null;
-let activeMeta = null;
 let lastJsonBytes = 0;
 
-// --- Persistent Storage Request (iOS Safari / PWA eviction mitigation) ---
-async function requestPersistentStorage() {
+// --- Persistent Storage Request (non-blocking) ---
+function requestPersistentStorage() {
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-      await navigator.storage.persist();
+      navigator.storage.persist().catch(() => {});
     }
   } catch {
     // Ignore if unsupported
   }
 }
 
-// --- IndexedDB Fallback Helpers ---
-function openIdb() {
+// --- IndexedDB Helpers ---
+function openIdb(dbName = IDB_NAME, storeName = IDB_STORE) {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is not available'));
       return;
     }
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(dbName, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE);
+      if (!db.objectStoreNames.contains(storeName)) {
+        db.createObjectStore(storeName);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -39,34 +52,34 @@ function openIdb() {
   });
 }
 
-async function idbGet(key) {
-  const db = await openIdb();
+async function idbGet(key, dbName = IDB_NAME, storeName = IDB_STORE) {
+  const db = await openIdb(dbName, storeName);
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
-    const store = tx.objectStore(IDB_STORE);
+    const tx = db.transaction(storeName, 'readonly');
+    const store = tx.objectStore(storeName);
     const req = store.get(key);
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbSet(key, value) {
-  const db = await openIdb();
+async function idbSet(key, value, dbName = IDB_NAME, storeName = IDB_STORE) {
+  const db = await openIdb(dbName, storeName);
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
-    const store = tx.objectStore(IDB_STORE);
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
     const req = store.put(value, key);
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbDelete(key) {
+async function idbDelete(key, dbName = IDB_NAME, storeName = IDB_STORE) {
   try {
-    const db = await openIdb();
+    const db = await openIdb(dbName, storeName);
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
       const req = store.delete(key);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
@@ -76,16 +89,126 @@ async function idbDelete(key) {
   }
 }
 
+// --- Deck Payload Storage (IndexedDB Primary + localStorage Fallback) ---
+async function saveDeckPayload(deckId, json) {
+  const bytes = new Blob([json]).size;
+  try {
+    await idbSet(deckId, json, IDB_NAME, IDB_STORE);
+    try {
+      localStorage.removeItem(LS_DECK_PREFIX + deckId);
+    } catch {
+      // Ignore
+    }
+    return { storageBackend: 'indexedDB', bytes };
+  } catch {
+    localStorage.setItem(LS_DECK_PREFIX + deckId, json);
+    return { storageBackend: 'localStorage', bytes };
+  }
+}
+
+async function loadDeckPayload(deckId, preferredBackend = 'indexedDB') {
+  if (preferredBackend === 'localStorage') {
+    try {
+      const ls = localStorage.getItem(LS_DECK_PREFIX + deckId);
+      if (ls) return ls;
+    } catch {
+      // Ignore
+    }
+    try {
+      return await idbGet(deckId, IDB_NAME, IDB_STORE);
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const idbVal = await idbGet(deckId, IDB_NAME, IDB_STORE);
+    if (idbVal) return idbVal;
+  } catch {
+    // Fallback to localStorage
+  }
+  try {
+    return localStorage.getItem(LS_DECK_PREFIX + deckId);
+  } catch {
+    return null;
+  }
+}
+
+async function deleteDeckPayload(deckId) {
+  await idbDelete(deckId, IDB_NAME, IDB_STORE);
+  try {
+    localStorage.removeItem(LS_DECK_PREFIX + deckId);
+  } catch {
+    // Ignore
+  }
+}
+
+// --- Utility Helpers ---
 function getTodayDateString() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function validateDatabasePayload(raw) {
+function stripJsonExt(filename = '') {
+  return String(filename || '').replace(/\.json$/i, '').trim();
+}
+
+function sanitizeSlug(str = '') {
+  const cleaned = stripJsonExt(str)
+    .replace(/\s+/g, '_')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return cleaned || 'quiz_db';
+}
+
+function generateDeckId() {
+  return `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function saveRegistry() {
+  localStorage.setItem(INDEX_KEY, JSON.stringify(decksIndex));
+}
+
+function readRegistry() {
+  try {
+    const raw = localStorage.getItem(INDEX_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.decks)) {
+      return null;
+    }
+    return {
+      activeDeckId: typeof parsed.activeDeckId === 'string' ? parsed.activeDeckId : null,
+      decks: parsed.decks,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildRegistryEntry({ id, name, filename, normalized, origin, storageBackend }) {
+  return {
+    id,
+    name,
+    filename,
+    totalQuestions: normalized.stats.total_questions,
+    coreQuestions: normalized.stats.core_questions,
+    categoryCount: normalized.categories.length,
+    updatedAt: new Date().toISOString(),
+    origin,
+    storageBackend,
+  };
+}
+
+// --- Schema Validation & Stats Recompute ---
+export function validateDatabasePayload(raw, fallbackFilename = '') {
+  const derivedTitle = stripJsonExt(fallbackFilename) || '未命名題庫';
   let candidate = raw;
   if (Array.isArray(raw)) {
     candidate = {
       schema_version: '1.1.0',
-      title: 'MTR 規章溫書題庫 (自訂匯入)',
+      title: derivedTitle,
       generated_at: getTodayDateString(),
       categories: [],
       questions: raw,
@@ -179,7 +302,7 @@ export function validateDatabasePayload(raw) {
           ? q.source_num
           : null;
     const category =
-      typeof q.category === 'string' && q.category.trim() ? q.category.trim() : 'Uncategorized';
+      typeof q.category === 'string' && q.category.trim() ? q.category.trim() : 'General';
 
     normalizedQuestions.push({
       id,
@@ -197,11 +320,16 @@ export function validateDatabasePayload(raw) {
     });
   }
 
+  const title =
+    typeof candidate.title === 'string' && candidate.title.trim()
+      ? candidate.title.trim()
+      : derivedTitle;
+
   return {
     ok: true,
     data: {
       schema_version: typeof candidate.schema_version === 'string' ? candidate.schema_version : '1.1.0',
-      title: typeof candidate.title === 'string' ? candidate.title : 'MTR 規章溫書題庫 (RSR / SOP / TMO)',
+      title,
       generated_at: typeof candidate.generated_at === 'string' ? candidate.generated_at : getTodayDateString(),
       categories: Array.isArray(candidate.categories) ? candidate.categories : [],
       questions: normalizedQuestions,
@@ -243,12 +371,21 @@ export function recomputeStatsAndCategories(db) {
     byCategory[q.category] = (byCategory[q.category] || 0) + 1;
 
     if (!existingCatMap.has(q.category)) {
-      existingCatMap.set(q.category, {
-        id: q.category,
-        name_zh: q.category,
-        name_en: q.category,
-        count: 0,
-      });
+      if (q.category === 'General') {
+        existingCatMap.set('General', {
+          id: 'General',
+          name_zh: '一般分類',
+          name_en: 'General',
+          count: 0,
+        });
+      } else {
+        existingCatMap.set(q.category, {
+          id: q.category,
+          name_zh: q.category,
+          name_en: q.category,
+          count: 0,
+        });
+      }
     }
   }
 
@@ -262,7 +399,7 @@ export function recomputeStatsAndCategories(db) {
 
   return {
     schema_version: db.schema_version || '1.1.0',
-    title: db.title || 'MTR 規章溫書題庫 (RSR / SOP / TMO)',
+    title: db.title || '未命名題庫',
     generated_at: db.generated_at || getTodayDateString(),
     stats: {
       total_questions: db.questions.length,
@@ -279,102 +416,279 @@ export function recomputeStatsAndCategories(db) {
   };
 }
 
-// --- Persistence Layer ---
-function readMeta() {
+// --- Boot & Zero-Loss Migration ---
+async function tryMigrateLegacyDatabase() {
+  let legacyMeta = null;
   try {
-    const raw = localStorage.getItem(META_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const rawMeta = localStorage.getItem(LEGACY_META_KEY);
+    legacyMeta = rawMeta ? JSON.parse(rawMeta) : null;
+  } catch {
+    legacyMeta = null;
+  }
+
+  let legacyRaw = null;
+  try {
+    legacyRaw = localStorage.getItem(LEGACY_DB_KEY);
+  } catch {
+    legacyRaw = null;
+  }
+
+  if (!legacyRaw && legacyMeta?.storageBackend === 'indexedDB') {
+    try {
+      legacyRaw = await idbGet(LEGACY_DB_KEY, LEGACY_IDB_NAME, LEGACY_IDB_STORE);
+    } catch {
+      legacyRaw = null;
+    }
+  }
+
+  if (!legacyRaw) return null;
+
+  try {
+    const parsed = JSON.parse(legacyRaw);
+    const fallbackFile = legacyMeta?.filename || 'quiz_db.json';
+    const validated = validateDatabasePayload(parsed, fallbackFile);
+    if (!validated.ok) return null;
+
+    const normalized = recomputeStatsAndCategories(validated.data);
+    const deckId = generateDeckId();
+    const deckName = normalized.title || stripJsonExt(fallbackFile) || '已匯入題庫';
+    const json = JSON.stringify(normalized);
+    const { storageBackend, bytes } = await saveDeckPayload(deckId, json);
+
+    const entry = buildRegistryEntry({
+      id: deckId,
+      name: deckName,
+      filename: fallbackFile,
+      normalized,
+      origin: legacyMeta?.origin || 'uploaded',
+      storageBackend,
+    });
+
+    decksIndex = { activeDeckId: deckId, decks: [entry] };
+    saveRegistry();
+
+    migrateLegacyProgressToDeck(deckId);
+    setActiveDeckId(deckId);
+
+    // Clean up legacy DB keys only after successful save
+    try {
+      localStorage.removeItem(LEGACY_DB_KEY);
+      localStorage.removeItem(LEGACY_META_KEY);
+    } catch {
+      // Ignore
+    }
+    if (legacyMeta?.storageBackend === 'indexedDB') {
+      await idbDelete(LEGACY_DB_KEY, LEGACY_IDB_NAME, LEGACY_IDB_STORE);
+    }
+
+    activeDb = normalized;
+    lastJsonBytes = bytes;
+    return { db: activeDb, deck: entry };
   } catch {
     return null;
   }
 }
 
-async function saveToStorage(db, metaOverrides = {}) {
-  const normalized = recomputeStatsAndCategories(db);
-  const json = JSON.stringify(normalized);
-  lastJsonBytes = new Blob([json]).size;
-
-  let storageBackend = 'localStorage';
-  try {
-    localStorage.setItem(DB_KEY, json);
-    await idbDelete(DB_KEY);
-  } catch {
-    storageBackend = 'indexedDB';
-    try {
-      localStorage.removeItem(DB_KEY);
-    } catch {
-      // Ignore
-    }
-    await idbSet(DB_KEY, json);
-  }
-
-  const meta = {
-    origin: metaOverrides.origin || activeMeta?.origin || 'uploaded',
-    updatedAt: new Date().toISOString(),
-    filename: metaOverrides.filename || activeMeta?.filename || 'mtr_quiz_db.json',
-    storageBackend,
-  };
-
-  localStorage.setItem(META_KEY, JSON.stringify(meta));
-  activeDb = normalized;
-  activeMeta = meta;
-  requestPersistentStorage();
-  return { db: activeDb, meta: activeMeta };
-}
-
 export async function bootDatabase() {
   requestPersistentStorage();
-  const meta = readMeta();
-  let rawJson = null;
+  const existing = readRegistry();
 
-  if (meta?.storageBackend === 'indexedDB') {
-    try {
-      rawJson = await idbGet(DB_KEY);
-    } catch {
-      rawJson = null;
+  if (!existing) {
+    const migrated = await tryMigrateLegacyDatabase();
+    if (migrated) {
+      return migrated;
     }
-  } else {
-    try {
-      rawJson = localStorage.getItem(DB_KEY);
-    } catch {
-      rawJson = null;
-    }
+    decksIndex = { activeDeckId: null, decks: [] };
+    activeDb = null;
+    lastJsonBytes = 0;
+    setActiveDeckId(null);
+    return { db: null, deck: null };
   }
 
-  if (rawJson) {
-    try {
-      const parsed = JSON.parse(rawJson);
-      const validated = validateDatabasePayload(parsed);
-      if (validated.ok) {
-        const normalized = recomputeStatsAndCategories(validated.data);
-        lastJsonBytes = new Blob([rawJson]).size;
-        activeDb = normalized;
-        activeMeta = meta || {
-          origin: 'uploaded',
-          updatedAt: new Date().toISOString(),
-          filename: 'mtr_quiz_db.json',
-          storageBackend: 'localStorage',
-        };
-        return { db: activeDb, meta: activeMeta };
+  decksIndex = existing;
+  if (decksIndex.decks.length === 0) {
+    decksIndex.activeDeckId = null;
+    activeDb = null;
+    lastJsonBytes = 0;
+    setActiveDeckId(null);
+    return { db: null, deck: null };
+  }
+
+  const targetId = decksIndex.decks.some((d) => d.id === decksIndex.activeDeckId)
+    ? decksIndex.activeDeckId
+    : decksIndex.decks[0].id;
+
+  try {
+    return await switchDeck(targetId);
+  } catch {
+    // Try remaining decks if target payload is unreadable
+    for (const d of decksIndex.decks) {
+      if (d.id === targetId) continue;
+      try {
+        return await switchDeck(d.id);
+      } catch {
+        // Continue
       }
-    } catch {
-      // Corrupt cache -> fall through to empty state
     }
+    activeDb = null;
+    lastJsonBytes = 0;
+    setActiveDeckId(null);
+    return { db: null, deck: null };
   }
-
-  activeDb = null;
-  activeMeta = null;
-  lastJsonBytes = 0;
-  return { db: null, meta: null };
 }
 
-// --- Public Accessors & CRUD ---
+// --- Multi-Deck Management APIs ---
+export function listDecks() {
+  return [...decksIndex.decks];
+}
+
+export function getActiveDeckId() {
+  return decksIndex.activeDeckId || null;
+}
+
+export function getActiveDeck() {
+  if (!decksIndex.activeDeckId) return null;
+  return decksIndex.decks.find((d) => d.id === decksIndex.activeDeckId) || null;
+}
+
+export async function switchDeck(deckId) {
+  const entry = decksIndex.decks.find((d) => d.id === deckId);
+  if (!entry) {
+    throw new Error('找不到指定的題庫。');
+  }
+  const rawJson = await loadDeckPayload(deckId, entry.storageBackend);
+  if (!rawJson) {
+    throw new Error(`無法讀取題庫「${entry.name}」的本地資料。`);
+  }
+  const parsed = JSON.parse(rawJson);
+  const validated = validateDatabasePayload(parsed, entry.filename);
+  if (!validated.ok) {
+    throw new Error(`題庫資料損毀：${validated.error}`);
+  }
+  const normalized = recomputeStatsAndCategories(validated.data);
+  lastJsonBytes = new Blob([rawJson]).size;
+  activeDb = normalized;
+  decksIndex.activeDeckId = deckId;
+  saveRegistry();
+  setActiveDeckId(deckId);
+  return { db: activeDb, deck: entry };
+}
+
+export async function renameDeck(deckId, newName) {
+  const trimmed = String(newName || '').trim();
+  if (!trimmed) {
+    throw new Error('題庫名稱不可為空。');
+  }
+  const idx = decksIndex.decks.findIndex((d) => d.id === deckId);
+  if (idx === -1) {
+    throw new Error('找不到指定的題庫。');
+  }
+
+  const entry = decksIndex.decks[idx];
+  entry.name = trimmed;
+  entry.updatedAt = new Date().toISOString();
+
+  if (deckId === decksIndex.activeDeckId && activeDb) {
+    activeDb.title = trimmed;
+    const json = JSON.stringify(activeDb);
+    const { storageBackend, bytes } = await saveDeckPayload(deckId, json);
+    entry.storageBackend = storageBackend;
+    lastJsonBytes = bytes;
+  } else {
+    const rawJson = await loadDeckPayload(deckId, entry.storageBackend);
+    if (rawJson) {
+      const parsed = JSON.parse(rawJson);
+      parsed.title = trimmed;
+      const { storageBackend } = await saveDeckPayload(deckId, JSON.stringify(parsed));
+      entry.storageBackend = storageBackend;
+    }
+  }
+
+  saveRegistry();
+  return { ...entry };
+}
+
+export async function deleteDeck(deckId, { clearProgress = false } = {}) {
+  const idx = decksIndex.decks.findIndex((d) => d.id === deckId);
+  if (idx === -1) {
+    throw new Error('找不到指定的題庫。');
+  }
+
+  await deleteDeckPayload(deckId);
+  decksIndex.decks.splice(idx, 1);
+
+  if (clearProgress) {
+    deleteDeckProgress(deckId);
+  }
+
+  if (decksIndex.decks.length === 0) {
+    decksIndex.activeDeckId = null;
+    saveRegistry();
+    activeDb = null;
+    lastJsonBytes = 0;
+    setActiveDeckId(null);
+    return { activeDeck: null };
+  }
+
+  if (decksIndex.activeDeckId === deckId) {
+    const nextId = decksIndex.decks[0].id;
+    const res = await switchDeck(nextId);
+    return { activeDeck: res.deck };
+  }
+
+  saveRegistry();
+  return { activeDeck: getActiveDeck() };
+}
+
+export async function clearAllDecks({ clearProgress = false } = {}) {
+  for (const d of decksIndex.decks) {
+    await deleteDeckPayload(d.id);
+  }
+  decksIndex = { activeDeckId: null, decks: [] };
+  saveRegistry();
+  activeDb = null;
+  lastJsonBytes = 0;
+  setActiveDeckId(null);
+  if (clearProgress) {
+    clearAllDeckProgress();
+  }
+}
+
+// --- Active Deck Persistence & CRUD ---
+async function saveActiveDeckDb(db, metaOverrides = {}) {
+  const activeId = getActiveDeckId();
+  if (!activeId) throw new Error('目前沒有使用中的題庫。');
+  const idx = decksIndex.decks.findIndex((d) => d.id === activeId);
+  if (idx === -1) throw new Error('找不到目前題庫的索引資料。');
+
+  const normalized = recomputeStatsAndCategories(db);
+  const json = JSON.stringify(normalized);
+  const { storageBackend, bytes } = await saveDeckPayload(activeId, json);
+  lastJsonBytes = bytes;
+
+  const prevEntry = decksIndex.decks[idx];
+  const updatedEntry = buildRegistryEntry({
+    id: activeId,
+    name: metaOverrides.name || prevEntry.name || normalized.title,
+    filename: metaOverrides.filename || prevEntry.filename || 'quiz_db.json',
+    normalized,
+    origin: metaOverrides.origin || prevEntry.origin || 'edited',
+    storageBackend,
+  });
+
+  decksIndex.decks[idx] = updatedEntry;
+  saveRegistry();
+  activeDb = normalized;
+  requestPersistentStorage();
+  return { db: activeDb, deck: updatedEntry };
+}
+
 export function getDb() {
   return activeDb;
 }
 
 export function getMeta() {
-  return activeMeta;
+  return getActiveDeck();
 }
 
 export function getEstimatedSizeKB() {
@@ -421,7 +735,7 @@ export async function addQuestion(qInput) {
     questions: [...activeDb.questions, candidate],
   });
   if (!check.ok) throw new Error(check.error);
-  await saveToStorage(check.data, { origin: 'edited' });
+  await saveActiveDeckDb(check.data, { origin: 'edited' });
   return getQuestionById(id);
 }
 
@@ -444,7 +758,7 @@ export async function updateQuestion(id, qInput) {
     questions: nextQuestions,
   });
   if (!check.ok) throw new Error(check.error);
-  await saveToStorage(check.data, { origin: 'edited' });
+  await saveActiveDeckDb(check.data, { origin: 'edited' });
   return getQuestionById(id);
 }
 
@@ -457,31 +771,77 @@ export async function deleteQuestion(id) {
   if (nextQuestions.length === 0) {
     throw new Error('不可刪除最後一題，題庫至少須保留一題。');
   }
-  await saveToStorage(
+  await saveActiveDeckDb(
     { ...activeDb, questions: nextQuestions },
     { origin: 'edited' }
   );
 }
 
-export async function importDatabase(rawPayload, mode = 'replace', filename = 'custom_db.json') {
-  const check = validateDatabasePayload(rawPayload);
+export async function importDatabase(rawPayload, mode = 'add', filename = 'quiz_db.json') {
+  const check = validateDatabasePayload(rawPayload, filename);
   if (!check.ok) {
     throw new Error(check.error);
   }
 
-  if (mode === 'replace' || !activeDb) {
-    await saveToStorage(check.data, {
-      origin: 'uploaded',
+  const hasExplicitTitle =
+    rawPayload &&
+    !Array.isArray(rawPayload) &&
+    typeof rawPayload.title === 'string' &&
+    rawPayload.title.trim().length > 0;
+
+  if (mode === 'add' || !activeDb || !getActiveDeckId()) {
+    const normalized = recomputeStatsAndCategories(check.data);
+    const deckId = generateDeckId();
+    const deckName = hasExplicitTitle
+      ? check.data.title
+      : stripJsonExt(filename) || check.data.title || '新題庫';
+    const json = JSON.stringify(normalized);
+    const { storageBackend, bytes } = await saveDeckPayload(deckId, json);
+
+    const entry = buildRegistryEntry({
+      id: deckId,
+      name: deckName,
       filename,
+      normalized,
+      origin: 'uploaded',
+      storageBackend,
+    });
+
+    decksIndex.decks.push(entry);
+    decksIndex.activeDeckId = deckId;
+    saveRegistry();
+
+    activeDb = normalized;
+    lastJsonBytes = bytes;
+    migrateLegacyProgressToDeck(deckId);
+    setActiveDeckId(deckId);
+    requestPersistentStorage();
+
+    return {
+      deck: entry,
+      added: normalized.questions.length,
+      updated: 0,
+      total: activeDb.questions.length,
+    };
+  }
+
+  if (mode === 'replace') {
+    const prevDeck = getActiveDeck();
+    const nextName = hasExplicitTitle ? check.data.title : prevDeck?.name || check.data.title;
+    const { deck } = await saveActiveDeckDb(check.data, {
+      name: nextName,
+      filename,
+      origin: 'uploaded',
     });
     return {
+      deck,
       added: check.data.questions.length,
       updated: 0,
       total: activeDb.questions.length,
     };
   }
 
-  // Merge / Upsert by ID
+  // Merge / Upsert by ID into current deck
   const existingMap = new Map(activeDb.questions.map((q) => [q.id, q]));
   let added = 0;
   let updated = 0;
@@ -508,12 +868,10 @@ export async function importDatabase(rawPayload, mode = 'replace', filename = 'c
     questions: Array.from(existingMap.values()),
   };
 
-  await saveToStorage(mergedDb, {
-    origin: 'uploaded',
-    filename,
-  });
+  const { deck } = await saveActiveDeckDb(mergedDb, { origin: 'edited' });
 
   return {
+    deck,
     added,
     updated,
     total: activeDb.questions.length,
@@ -522,23 +880,32 @@ export async function importDatabase(rawPayload, mode = 'replace', filename = 'c
 
 export function exportDatabase() {
   if (!activeDb) throw new Error('Database not initialized');
+  const activeMeta = getActiveDeck();
   const normalized = recomputeStatsAndCategories(activeDb);
   const yyyymmdd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const slug = sanitizeSlug(activeMeta?.filename || activeMeta?.name || activeDb.title);
   return {
-    filename: `mtr_quiz_db_${yyyymmdd}.json`,
+    filename: `${slug}_${yyyymmdd}.json`,
     content: JSON.stringify(normalized, null, 2),
   };
 }
 
-export async function clearLocalDatabase() {
-  try {
-    localStorage.removeItem(DB_KEY);
-    localStorage.removeItem(META_KEY);
-  } catch {
-    // Ignore
+export async function exportDeckById(deckId) {
+  if (deckId === getActiveDeckId() && activeDb) {
+    return exportDatabase();
   }
-  await idbDelete(DB_KEY);
-  activeDb = null;
-  activeMeta = null;
-  lastJsonBytes = 0;
+  const meta = decksIndex.decks.find((d) => d.id === deckId);
+  if (!meta) throw new Error('找不到指定的題庫。');
+  const rawJson = await loadDeckPayload(deckId, meta.storageBackend);
+  if (!rawJson) throw new Error(`無法讀取題庫「${meta.name}」的資料。`);
+  const parsed = JSON.parse(rawJson);
+  const validated = validateDatabasePayload(parsed, meta.filename);
+  if (!validated.ok) throw new Error(validated.error);
+  const normalized = recomputeStatsAndCategories(validated.data);
+  const yyyymmdd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const slug = sanitizeSlug(meta.filename || meta.name || normalized.title);
+  return {
+    filename: `${slug}_${yyyymmdd}.json`,
+    content: JSON.stringify(normalized, null, 2),
+  };
 }

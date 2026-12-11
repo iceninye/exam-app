@@ -1,4 +1,4 @@
-// js/sound.js — Lightweight Web Audio API synthesized Millionaire feedback
+// js/sound.js — Lightweight Web Audio API synthesized quiz feedback
 
 import { getSettings } from './store.js';
 

@@ -1,6 +1,14 @@
 // js/ui.js — DOM rendering for Home, Quiz Stage, Settings, and Modals
 
-import { getDb, getCategories, getAllQuestions, importDatabase } from './db.js';
+import {
+  getDb,
+  getCategories,
+  getAllQuestions,
+  importDatabase,
+  listDecks,
+  getActiveDeckId,
+  switchDeck,
+} from './db.js';
 import {
   getSettings,
   updateSettings,
@@ -89,10 +97,11 @@ export function buildSampleDatabasePayload() {
   return {
     _README: [
       '*** 題庫 JSON 格式說明（匯入時系統會自動忽略 _README 等 _ 開頭說明欄） ***',
-      '1. 支援格式：完整物件 { "categories": [...], "questions": [...] } 或純題目陣列 [ {...} ]',
-      '2. 必填欄位：id（題號）、question（題目）、options（含 A/B/C/D）、answer（"A"–"D"）、explanation（註解）',
-      '3. 選填欄位：tier（"core" 核心 / "extended" 擴充）、source、source_num、category（分類 ID）、type（"single" / \"combination"）、statements（組合題 i–iv 陣列）、refs（條文標籤陣列）',
-      '4. 排版提示：explanation 支援 **粗體** 標記；組合題請於 statements 填入 i–iv 項目',
+      '1. 支援格式：完整物件 { "title": "...", "categories": [...], "questions": [...] } 或純題目陣列 [ {...} ]',
+      '2. 題庫名稱：title 欄位（若省略則自動使用匯入檔名）會作為該題庫的顯示名稱',
+      '3. 必填欄位：id（題號）、question（題目）、options（含 A/B/C/D）、answer（"A"–"D"）、explanation（註解）',
+      '4. 選填欄位：tier（"core" 核心 / "extended" 擴充）、source、source_num、category（分類 ID）、type（"single" / "combination"）、statements（組合題 i–iv 陣列）、refs（參考出處標籤陣列）',
+      '5. 排版提示：explanation 支援 **粗體** 標記；組合題請於 statements 填入 i–iv 項目',
     ],
     schema_version: '1.1.0',
     title: '範例題庫（可修改或直接匯入測試）',
@@ -100,8 +109,8 @@ export function buildSampleDatabasePayload() {
     categories: [
       {
         id: 'DEMO-General',
-        name_zh: '範例分類：基本規則',
-        name_en: 'Demo: General Rules',
+        name_zh: '範例分類：基本概念',
+        name_en: 'Demo: General Concepts',
         count: 2,
       },
     ],
@@ -123,7 +132,7 @@ export function buildSampleDatabasePayload() {
         },
         answer: 'A',
         explanation: '進行任何安全檢查或作業前，必須先確認**環境安全**並取得有效授權。',
-        refs: ['DEMO 1.1'],
+        refs: ['Unit 1.1'],
       },
       {
         id: 'Q0002',
@@ -134,7 +143,7 @@ export function buildSampleDatabasePayload() {
         type: 'combination',
         question: '關於緊急情況下的標準應對步驟，下列哪些陳述正確？',
         statements: [
-          { key: 'i', text: '保持冷靜並即時向上級／控制中心報告位置及狀況' },
+          { key: 'i', text: '保持冷靜並即時向上級報告位置及狀況' },
           { key: 'ii', text: '優先確保自身及現場人員安全' },
           { key: 'iii', text: '未經確認前可自行切斷所有設備電源' },
           { key: 'iv', text: '按規定記錄事件時間及處理經過' },
@@ -147,7 +156,7 @@ export function buildSampleDatabasePayload() {
         },
         answer: 'C',
         explanation: '應對緊急情況時須即時報告、確保人員安全及做好記錄；切斷電源須按**授權程序**執行，不可擅自操作。',
-        refs: ['DEMO 2.3'],
+        refs: ['Unit 2.3'],
       },
     ],
   };
@@ -188,8 +197,8 @@ export function renderOnboardingScreen(onImported) {
     errEl.classList.add('hidden');
     try {
       const parsed = JSON.parse(await file.text());
-      const res = await importDatabase(parsed, 'replace', file.name);
-      showToast(`已成功匯入 ${res.total} 題！`);
+      const res = await importDatabase(parsed, 'add', file.name);
+      showToast(`已成功匯入「${res.deck.name}」（${res.total} 題）！`);
       onImported?.();
     } catch (err) {
       errEl.textContent = `匯入失敗：${err.message}`;
@@ -214,14 +223,72 @@ export function renderOnboardingScreen(onImported) {
 export function renderHome(handlers) {
   const db = getDb();
   if (!db) return;
+
+  const decks = listDecks();
+  const activeId = getActiveDeckId();
+  const switcherEl = document.getElementById('home-deck-switcher');
+  if (switcherEl) {
+    const optionsHtml = decks
+      .map(
+        (d) =>
+          `<option value="${escapeHtml(d.id)}" ${d.id === activeId ? 'selected' : ''}>${escapeHtml(d.name)} (${d.totalQuestions} 題)</option>`
+      )
+      .join('');
+
+    switcherEl.innerHTML = `
+      <select id="home-deck-select" class="form-select deck-switcher-select" aria-label="切換題庫">
+        ${optionsHtml}
+      </select>
+      <div class="deck-switcher-actions">
+        <label class="btn-secondary deck-switcher-btn" style="cursor:pointer;">
+          ➕ 匯入新題庫
+          <input type="file" id="home-import-new-input" accept=".json,application/json" style="display:none;" />
+        </label>
+        <button type="button" id="home-open-manager-btn" class="btn-secondary deck-switcher-btn">📂 管理</button>
+      </div>
+    `;
+
+    switcherEl.querySelector('#home-deck-select')?.addEventListener('change', async (e) => {
+      try {
+        const res = await switchDeck(e.target.value);
+        showToast(`已切換至「${res.deck.name}」`);
+        handlers.onDeckChanged?.();
+      } catch (err) {
+        showToast(`切換失敗：${err.message}`);
+      }
+    });
+
+    switcherEl.querySelector('#home-import-new-input')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const res = await importDatabase(parsed, 'add', file.name);
+        showToast(`已匯入新題庫「${res.deck.name}」（${res.total} 題）`);
+        handlers.onDeckChanged?.();
+      } catch (err) {
+        showToast(`匯入失敗：${err.message}`);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    switcherEl.querySelector('#home-open-manager-btn')?.addEventListener('click', () => {
+      handlers.onOpenManager?.();
+    });
+  }
+
   const wrongCount = getWrongBookIds().length;
   const bookmarkCount = getBookmarkedIds().length;
+  const totalQ = db.stats.total_questions;
+  const coreQ = db.stats.core_questions;
+  const hasCoreSplit = coreQ > 0 && coreQ < totalQ;
 
   const statsBar = document.getElementById('home-stats-bar');
   if (statsBar) {
     statsBar.innerHTML = `
-      <span class="home-stat-chip">總題數：<strong>${db.stats.total_questions}</strong></span>
-      <span class="home-stat-chip">核心題：<strong>${db.stats.core_questions}</strong></span>
+      <span class="home-stat-chip">總題數：<strong>${totalQ}</strong></span>
+      ${hasCoreSplit ? `<span class="home-stat-chip">核心題：<strong>${coreQ}</strong></span>` : ''}
       <span class="home-stat-chip">錯題本：<strong>${wrongCount}</strong></span>
       <span class="home-stat-chip">收藏：<strong>${bookmarkCount}</strong></span>
     `;
@@ -230,34 +297,42 @@ export function renderHome(handlers) {
   const modesEl = document.getElementById('home-modes');
   if (!modesEl) return;
 
-  const modes = [
-    {
+  const mockPresets = [30, 50, 100].filter((n) => n <= totalQ);
+  const mockCountLabel =
+    totalQ < 30 ? `最多 ${totalQ} 題` : `${mockPresets.join(' / ')} 題`;
+
+  const modes = [];
+  if (hasCoreSplit) {
+    modes.push({
       id: 'core',
       title: '🎯 必考核心模式',
-      count: `${db.stats.core_questions} 題`,
+      count: `${coreQ} 題`,
       desc: '只溫習標記為 Core 的高頻必考題目',
-      disabled: db.stats.core_questions === 0,
-    },
+      disabled: false,
+    });
+  }
+
+  modes.push(
     {
       id: 'all',
       title: '📚 全套題庫模式',
-      count: `${db.stats.total_questions} 題`,
-      desc: '涵蓋 RSR / SOP / TMO 全部題目',
-      disabled: db.stats.total_questions === 0,
+      count: `${totalQ} 題`,
+      desc: '涵蓋目前題庫全部題目',
+      disabled: totalQ === 0,
     },
     {
       id: 'categories',
       title: '🗂️ 分類專項模式',
       count: `${db.categories.length} 個分類`,
-      desc: '自選一個或多個規章分類集中訓練',
+      desc: '自選一個或多個分類集中訓練',
       disabled: db.categories.length === 0,
     },
     {
       id: 'mock',
       title: '⏱️ 模擬考試模式',
-      count: '30 / 50 / 100 題',
+      count: mockCountLabel,
       desc: '隨機抽題限時測試，附弱項分析報告',
-      disabled: db.stats.total_questions === 0,
+      disabled: totalQ === 0,
     },
     {
       id: 'wrongBook',
@@ -272,8 +347,8 @@ export function renderHome(handlers) {
       count: `${bookmarkCount} 題`,
       desc: '溫習已標記星號收藏的重點題目',
       disabled: bookmarkCount === 0,
-    },
-  ];
+    }
+  );
 
   modesEl.innerHTML = modes
     .map(
@@ -315,6 +390,10 @@ export function renderQuizStage(session, handlers) {
   if (!card) return;
   const q = card.question;
   const settings = getSettings();
+  const db = getDb();
+  const hasCoreSplit =
+    (db?.stats?.core_questions ?? 0) > 0 &&
+    (db?.stats?.core_questions ?? 0) < (db?.stats?.total_questions ?? 0);
 
   // Topbar
   document.getElementById('quiz-mode-label').textContent = session.modeLabel;
@@ -332,11 +411,13 @@ export function renderQuizStage(session, handlers) {
   const metaEl = document.getElementById('question-meta');
   const tierLabel = q.tier === 'core' ? '核心 Core' : '延伸 Extended';
   const srcLabel = SOURCE_LABELS[q.source] || q.source;
+  const showSourceBadge = q.source !== 'custom' || q.source_num !== null;
+
   metaEl.innerHTML = `
     <span class="meta-badge meta-badge--id">${escapeHtml(q.id)}</span>
     <span class="meta-badge">${escapeHtml(getCategoryNameZh(q.category))}</span>
-    <span class="meta-badge ${q.tier === 'core' ? 'meta-badge--core' : ''}">${escapeHtml(tierLabel)}</span>
-    <span class="meta-badge">${escapeHtml(srcLabel)}${q.source_num !== null && q.source_num !== undefined ? ` #${q.source_num}` : ''}</span>
+    ${hasCoreSplit ? `<span class="meta-badge ${q.tier === 'core' ? 'meta-badge--core' : ''}">${escapeHtml(tierLabel)}</span>` : ''}
+    ${showSourceBadge ? `<span class="meta-badge">${escapeHtml(srcLabel)}${q.source_num !== null && q.source_num !== undefined ? ` #${q.source_num}` : ''}</span>` : ''}
   `;
 
   document.getElementById('question-stem').textContent = q.question;
@@ -415,10 +496,13 @@ export function renderQuizStage(session, handlers) {
       ? '✅ 首答正確！'
       : `✅ 答對了！（第 ${card.attempts} 次嘗試）`;
 
+  const deckHasRefs = (db?.stats?.with_refs ?? 0) > 0;
   const refsHtml =
     Array.isArray(q.refs) && q.refs.length > 0
       ? `<div class="refs-row">${q.refs.map((r) => `<span class="ref-pill">📖 ${escapeHtml(r)}</span>`).join('')}</div>`
-      : `<div class="refs-row"><span class="ref-pill ref-pill--muted">⚠️ 未標示條文（Mock 題）</span></div>`;
+      : deckHasRefs
+        ? `<div class="refs-row"><span class="ref-pill ref-pill--muted">⚠️ 未標示出處</span></div>`
+        : '';
 
   const showFullExplanation = !isWrongState || settings.showExpOnWrong || card.expExpanded;
   const bodyHtml = showFullExplanation
@@ -483,19 +567,19 @@ export function openSettingsModal(onChanged, swReg = null) {
         <input id="set-auto-graduate" type="checkbox" ${s.autoGraduateWrongBook ? 'checked' : ''} />
       </div>
       <div class="toggle-row">
-        <label for="set-sound">啟用 Millionaire 音效（Web Audio）</label>
+        <label for="set-sound">啟用答題音效（Web Audio）</label>
         <input id="set-sound" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
       </div>
 
       <hr style="border:none;border-top:1px solid var(--border-subtle);width:100%;margin:4px 0;" />
-      <div style="font-weight:700;color:var(--gold-bright);font-size:0.92rem;">💾 學習進度備份與還原（與題庫分開儲存）</div>
+      <div style="font-weight:700;color:var(--gold-bright);font-size:0.92rem;">💾 學習進度備份與還原（全部題庫進度）</div>
       <div class="db-toolbar">
         <button type="button" id="prog-export" class="btn-secondary">⬇️ 匯出進度 JSON</button>
         <label class="btn-secondary" style="cursor:pointer;">
           ⬆️ 匯入進度 JSON
           <input type="file" id="prog-import" accept=".json,application/json" style="display:none;" />
         </label>
-        <button type="button" id="prog-reset" class="btn-danger">🗑️ 清除學習進度</button>
+        <button type="button" id="prog-reset" class="btn-danger">🗑️ 清除目前題庫進度</button>
       </div>
     `,
     footerHtml: `<button type="button" class="btn-primary" id="btn-settings-done">完成</button>`,
@@ -575,9 +659,9 @@ export function openSettingsModal(onChanged, swReg = null) {
       });
 
       root.querySelector('#prog-reset')?.addEventListener('click', () => {
-        if (window.confirm('確定要清除所有學習紀錄、錯題本與收藏嗎？（不會影響題庫內容）')) {
-          resetProgress();
-          showToast('已清除學習進度');
+        if (window.confirm('確定要清除目前題庫的學習紀錄、錯題本與收藏嗎？（不會影響題庫內容及其他題庫進度）')) {
+          resetProgress('current');
+          showToast('已清除目前題庫進度');
           onChanged?.();
         }
       });
@@ -655,15 +739,45 @@ export function openCategorySelectModal(onStart) {
 }
 
 export function openMockConfigModal(onStart) {
+  const total = getAllQuestions().length;
+  const presetLabels = {
+    30: '30 題（標準小測）',
+    50: '50 題（進階模擬）',
+    100: '100 題（全真模擬）',
+  };
+
+  let options = [];
+  if (total <= 30) {
+    for (const n of [10, 20]) {
+      if (n < total) options.push({ value: n, label: `${n} 題`, selected: false });
+    }
+    options.push({ value: total, label: `${total} 題（全部題目）`, selected: true });
+  } else {
+    const validPresets = [30, 50, 100].filter((n) => n <= total);
+    options = validPresets.map((n) => ({
+      value: n,
+      label: presetLabels[n] || `${n} 題`,
+      selected: n === 30,
+    }));
+    if (total < 100 && !validPresets.includes(total)) {
+      options.push({ value: total, label: `${total} 題（全部題目）`, selected: false });
+    }
+  }
+
+  const countOptionsHtml = options
+    .map(
+      (o) =>
+        `<option value="${o.value}" ${o.selected ? 'selected' : ''}>${escapeHtml(o.label)}</option>`
+    )
+    .join('');
+
   openModal({
     title: '⏱️ 模擬考試設定',
     bodyHtml: `
       <div class="form-row">
         <label class="form-label" for="mock-count">題數</label>
         <select id="mock-count" class="form-select">
-          <option value="30" selected>30 題（標準小測）</option>
-          <option value="50">50 題（進階模擬）</option>
-          <option value="100">100 題（全真模擬）</option>
+          ${countOptionsHtml}
         </select>
       </div>
       <div class="form-row">
