@@ -582,8 +582,11 @@ export function openSettingsModal(onChanged, swReg = null) {
         <input id="set-auto-graduate" type="checkbox" ${s.autoGraduateWrongBook ? 'checked' : ''} />
       </div>
       <div class="toggle-row">
-        <label for="set-hide-mastered">曾經做啱嘅題目不再顯示（練習模式隱藏已首答正確題目）</label>
+        <label for="set-hide-mastered">曾經做啱嘅題目不再顯示</label>
         <input id="set-hide-mastered" type="checkbox" ${s.hideMastered ? 'checked' : ''} />
+      </div>
+      <div style="font-size:0.78rem;color:var(--text-muted);margin-top:-6px;padding:0 4px;line-height:1.45;">
+        ℹ️ 至少一次首答正確（<code>firstTryRight &gt; 0</code>）的題目會視為已掌握，於「必考核心 / 全套題庫 / 分類專項 / 收藏題庫」中隱藏。
       </div>
       <div class="toggle-row">
         <label for="set-sound">啟用答題音效（Web Audio）</label>
@@ -797,6 +800,11 @@ export function openMockConfigModal(onStart) {
   openModal({
     title: '⏱️ 模擬考試設定',
     bodyHtml: `
+      ${
+        getSettings().hideMastered
+          ? `<div style="font-size:0.82rem;color:var(--cyan);background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.3);border-radius:8px;padding:8px 10px;">ℹ️ 已開啟「曾經做啱嘅題目不再顯示」，模擬考試仍會從全部題庫隨機抽題。</div>`
+          : ''
+      }
       <div class="form-row">
         <label class="form-label" for="mock-count">題數</label>
         <select id="mock-count" class="form-select">

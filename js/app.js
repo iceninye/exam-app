@@ -117,7 +117,7 @@ function startSession({ mode, modeLabel, categoryIds = [], mockCount = 30, timer
   if (questions.length === 0) {
     const practiceModes = new Set(['core', 'all', 'categories', 'bookmarks']);
     if (getSettings().hideMastered && practiceModes.has(mode)) {
-      showToast('此模式題目已全部做啱！（可於設定關閉「曾經做啱嘅題目不再顯示」）');
+      showToast('目前題庫此範圍已全部做啱！（可於設定關閉「曾經做啱嘅題目不再顯示」）');
     } else {
       showToast('目前此模式沒有可用題目');
     }
