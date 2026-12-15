@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS = {
   smartShuffle: true,
   showExpOnWrong: true,
   autoGraduateWrongBook: true,
+  hideMastered: false,
   soundEnabled: false,
 };
 

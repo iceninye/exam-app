@@ -283,6 +283,20 @@ export function renderHome(handlers) {
   const totalQ = db.stats.total_questions;
   const coreQ = db.stats.core_questions;
   const hasCoreSplit = coreQ > 0 && coreQ < totalQ;
+  const hideMastered = Boolean(getSettings().hideMastered);
+
+  const allQuestions = getAllQuestions();
+  const isUnmastered = (q) => getQuestionStats(q.id).firstTryRight === 0;
+  const unmasteredTotal = hideMastered
+    ? allQuestions.filter(isUnmastered).length
+    : totalQ;
+  const unmasteredCore = hideMastered
+    ? allQuestions.filter((q) => q.tier === 'core' && isUnmastered(q)).length
+    : coreQ;
+  const bookmarkSet = new Set(getBookmarkedIds());
+  const unmasteredBookmarks = hideMastered
+    ? allQuestions.filter((q) => bookmarkSet.has(q.id) && isUnmastered(q)).length
+    : bookmarkCount;
 
   const statsBar = document.getElementById('home-stats-bar');
   if (statsBar) {
@@ -291,6 +305,7 @@ export function renderHome(handlers) {
       ${hasCoreSplit ? `<span class="home-stat-chip">核心題：<strong>${coreQ}</strong></span>` : ''}
       <span class="home-stat-chip">錯題本：<strong>${wrongCount}</strong></span>
       <span class="home-stat-chip">收藏：<strong>${bookmarkCount}</strong></span>
+      ${hideMastered ? `<span class="home-stat-chip" style="border-color:var(--cyan);color:var(--cyan);">未做啱：<strong>${unmasteredTotal}</strong></span>` : ''}
     `;
   }
 
@@ -306,9 +321,9 @@ export function renderHome(handlers) {
     modes.push({
       id: 'core',
       title: '🎯 必考核心模式',
-      count: `${coreQ} 題`,
+      count: hideMastered ? `剩 ${unmasteredCore} / ${coreQ} 題` : `${coreQ} 題`,
       desc: '只溫習標記為 Core 的高頻必考題目',
-      disabled: false,
+      disabled: unmasteredCore === 0,
     });
   }
 
@@ -316,16 +331,16 @@ export function renderHome(handlers) {
     {
       id: 'all',
       title: '📚 全套題庫模式',
-      count: `${totalQ} 題`,
+      count: hideMastered ? `剩 ${unmasteredTotal} / ${totalQ} 題` : `${totalQ} 題`,
       desc: '涵蓋目前題庫全部題目',
-      disabled: totalQ === 0,
+      disabled: unmasteredTotal === 0,
     },
     {
       id: 'categories',
       title: '🗂️ 分類專項模式',
       count: `${db.categories.length} 個分類`,
       desc: '自選一個或多個分類集中訓練',
-      disabled: db.categories.length === 0,
+      disabled: db.categories.length === 0 || (hideMastered && unmasteredTotal === 0),
     },
     {
       id: 'mock',
@@ -344,9 +359,9 @@ export function renderHome(handlers) {
     {
       id: 'bookmarks',
       title: '⭐ 收藏題庫模式',
-      count: `${bookmarkCount} 題`,
+      count: hideMastered ? `剩 ${unmasteredBookmarks} / ${bookmarkCount} 題` : `${bookmarkCount} 題`,
       desc: '溫習已標記星號收藏的重點題目',
-      disabled: bookmarkCount === 0,
+      disabled: unmasteredBookmarks === 0,
     }
   );
 
@@ -567,6 +582,10 @@ export function openSettingsModal(onChanged, swReg = null) {
         <input id="set-auto-graduate" type="checkbox" ${s.autoGraduateWrongBook ? 'checked' : ''} />
       </div>
       <div class="toggle-row">
+        <label for="set-hide-mastered">曾經做啱嘅題目不再顯示（練習模式隱藏已首答正確題目）</label>
+        <input id="set-hide-mastered" type="checkbox" ${s.hideMastered ? 'checked' : ''} />
+      </div>
+      <div class="toggle-row">
         <label for="set-sound">啟用答題音效（Web Audio）</label>
         <input id="set-sound" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
       </div>
@@ -624,6 +643,10 @@ export function openSettingsModal(onChanged, swReg = null) {
       });
       root.querySelector('#set-auto-graduate')?.addEventListener('change', (e) => {
         updateSettings({ autoGraduateWrongBook: e.target.checked });
+        onChanged?.();
+      });
+      root.querySelector('#set-hide-mastered')?.addEventListener('change', (e) => {
+        updateSettings({ hideMastered: e.target.checked });
         onChanged?.();
       });
       root.querySelector('#set-sound')?.addEventListener('change', (e) => {

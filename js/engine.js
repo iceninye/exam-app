@@ -1,7 +1,13 @@
 // js/engine.js — Deck filtering, smart option shuffle, and strict IDLE/WRONG_TRY/SOLVED state machine
 
 import { getAllQuestions, getQuestionById } from './db.js';
-import { getSettings, getWrongBookIds, getBookmarkedIds, recordQuestionAttempt } from './store.js';
+import {
+  getSettings,
+  getWrongBookIds,
+  getBookmarkedIds,
+  getQuestionStats,
+  recordQuestionAttempt,
+} from './store.js';
 
 export const CARD_STATUS = {
   IDLE: 'IDLE',
@@ -102,6 +108,11 @@ export function buildDeck({ mode, categoryIds = [], mockCount = 30, customIds = 
   } else if (mode === 'custom' && Array.isArray(customIds)) {
     const set = new Set(customIds);
     list = all.filter((q) => set.has(q.id));
+  }
+
+  const practiceModes = new Set(['core', 'all', 'categories', 'bookmarks']);
+  if (getSettings().hideMastered && practiceModes.has(mode)) {
+    list = list.filter((q) => getQuestionStats(q.id).firstTryRight === 0);
   }
 
   // Shuffle order for study decks (except when reviewing specific small lists, still fine to shuffle or keep order)

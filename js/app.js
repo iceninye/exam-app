@@ -2,7 +2,7 @@
 
 import { bootDatabase, getDb } from './db.js';
 import { buildDeck, QuizSession, CARD_STATUS } from './engine.js';
-import { toggleBookmark } from './store.js';
+import { toggleBookmark, getSettings } from './store.js';
 import {
   showScreen,
   renderOnboardingScreen,
@@ -115,7 +115,12 @@ function finishSession() {
 function startSession({ mode, modeLabel, categoryIds = [], mockCount = 30, timerSeconds = 0, customIds = null }) {
   const questions = buildDeck({ mode, categoryIds, mockCount, customIds });
   if (questions.length === 0) {
-    showToast('目前此模式沒有可用題目');
+    const practiceModes = new Set(['core', 'all', 'categories', 'bookmarks']);
+    if (getSettings().hideMastered && practiceModes.has(mode)) {
+      showToast('此模式題目已全部做啱！（可於設定關閉「曾經做啱嘅題目不再顯示」）');
+    } else {
+      showToast('目前此模式沒有可用題目');
+    }
     return;
   }
   currentSession = new QuizSession({ mode, modeLabel, questions, timerSeconds });
@@ -217,6 +222,8 @@ function setupGlobalEvents() {
     openSettingsModal(() => {
       if (currentScreen === 'quiz' && currentSession) {
         renderActiveQuiz();
+      } else if (currentScreen === 'home') {
+        goHome();
       }
     }, swRegistration);
   };
